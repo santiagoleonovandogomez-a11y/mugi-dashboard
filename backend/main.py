@@ -6,12 +6,17 @@ import httpx
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.sessions import SessionMiddleware
-from starlette.responses import RedirectResponse
+from starlette.responses import RedirectResponse, JSONResponse
+
+
+# ==========================================
+# CONFIGURACIÓN
+# ==========================================
 
 app = FastAPI(
     title="MUGI Dashboard API",
     description="Backend oficial de MUGI Dashboard",
-    version="1.1.0"
+    version="1.2.0"
 )
 
 CLIENT_ID = os.getenv("DISCORD_CLIENT_ID")
@@ -19,23 +24,88 @@ CLIENT_SECRET = os.getenv("DISCORD_CLIENT_SECRET")
 REDIRECT_URI = os.getenv("DISCORD_REDIRECT_URI")
 SESSION_SECRET = os.getenv("SESSION_SECRET")
 
+FRONTEND_URL = (
+    "https://santiagoleonovandogomez-a11y.github.io/"
+    "mugi-dashboard/"
+)
+
+FRONTEND_ORIGIN = (
+    "https://santiagoleonovandogomez-a11y.github.io"
+)
+
+# Almacenamiento temporal de sesiones.
+# Los datos se mantienen en el servidor, no en el navegador.
+SESSIONS = {}
+
+
+# ==========================================
+# SEGURIDAD
+# ==========================================
+
+if not SESSION_SECRET:
+    raise RuntimeError(
+        "Falta configurar SESSION_SECRET en Render."
+    )
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "https://santiagoleonovandogomez-a11y.github.io"
-    ],
+    allow_origins=[FRONTEND_ORIGIN],
     allow_credentials=True,
-    allow_methods=["GET"],
+    allow_methods=["GET", "POST"],
     allow_headers=["Content-Type"],
 )
 
 app.add_middleware(
     SessionMiddleware,
-    secret_key=SESSION_SECRET or "CONFIGURAR_SESSION_SECRET",
-    same_site="lax",
-    https_only=True
+    secret_key=SESSION_SECRET,
+    same_site="none",
+    https_only=True,
+    max_age=60 * 60 * 24 * 7
 )
 
+
+# ==========================================
+# FUNCIONES
+# ==========================================
+
+def obtener_sesion(request: Request):
+    session_id = request.session.get("user_session")
+
+    if not session_id:
+        raise HTTPException(
+            status_code=401,
+            detail="Debes iniciar sesión con Discord."
+        )
+
+    session = SESSIONS.get(session_id)
+
+    if not session:
+        request.session.clear()
+
+        raise HTTPException(
+            status_code=401,
+            detail="Tu sesión expiró. Inicia sesión nuevamente."
+        )
+
+    return session
+
+
+def tiene_permisos(guild):
+    permissions = int(guild.get("permissions", 0))
+
+    ADMINISTRATOR = 8
+    MANAGE_GUILD = 32
+
+    return (
+        guild.get("owner", False)
+        or bool(permissions & ADMINISTRATOR)
+        or bool(permissions & MANAGE_GUILD)
+    )
+
+
+# ==========================================
+# RUTAS PRINCIPALES
+# ==========================================
 
 @app.get("/")
 async def inicio():
@@ -50,20 +120,26 @@ async def estado():
     return {
         "status": "ok",
         "proyecto": "MUGI Dashboard",
-        "version": "1.1.0"
+        "version": "1.2.0"
     }
 
+
+# ==========================================
+# INICIAR SESIÓN CON DISCORD
+# ==========================================
 
 @app.get("/auth/discord")
 async def iniciar_discord(request: Request):
 
-    if not CLIENT_ID or not REDIRECT_URI:
+    if not all([CLIENT_ID, REDIRECT_URI]):
         raise HTTPException(
             status_code=503,
             detail="OAuth2 todavía no está configurado."
         )
 
     state = secrets.token_urlsafe(32)
+
+    request.session.clear()
     request.session["oauth_state"] = state
 
     params = {
@@ -82,13 +158,23 @@ async def iniciar_discord(request: Request):
     return RedirectResponse(url)
 
 
+# ==========================================
+# CALLBACK DE DISCORD
+# ==========================================
+
 @app.get("/auth/callback")
-async def callback(request: Request, code: str = None, state: str = None):
+async def callback(
+    request: Request,
+    code: str = None,
+    state: str = None
+):
 
     saved_state = request.session.pop("oauth_state", None)
 
-    if not saved_state or not state or not secrets.compare_digest(
-        saved_state, state
+    if (
+        not saved_state
+        or not state
+        or not secrets.compare_digest(saved_state, state)
     ):
         raise HTTPException(
             status_code=400,
@@ -98,7 +184,7 @@ async def callback(request: Request, code: str = None, state: str = None):
     if not code:
         raise HTTPException(
             status_code=400,
-            detail="Discord no devolvió un código de autorización."
+            detail="Discord no devolvió un código."
         )
 
     if not all([CLIENT_ID, CLIENT_SECRET, REDIRECT_URI]):
@@ -126,7 +212,7 @@ async def callback(request: Request, code: str = None, state: str = None):
         if token_response.status_code != 200:
             raise HTTPException(
                 status_code=502,
-                detail="No se pudo completar la autenticación con Discord."
+                detail="No se pudo autenticar con Discord."
             )
 
         access_token = token_response.json()["access_token"]
@@ -148,17 +234,104 @@ async def callback(request: Request, code: str = None, state: str = None):
     if user_response.status_code != 200:
         raise HTTPException(
             status_code=502,
-            detail="No se pudo obtener el perfil de Discord."
+            detail="No se pudo obtener tu perfil."
         )
 
     if guild_response.status_code != 200:
         raise HTTPException(
             status_code=502,
-            detail="No se pudieron obtener los servidores."
+            detail="No se pudieron obtener tus servidores."
         )
 
-    return {
-        "mensaje": "¡Conectado correctamente con Discord!",
-        "usuario": user_response.json(),
-        "servidores": guild_response.json()
+    user = user_response.json()
+    guilds = guild_response.json()
+
+    # Solo servidores administrables.
+    manageable_guilds = [
+        {
+            "id": guild["id"],
+            "name": guild["name"],
+            "icon": guild.get("icon"),
+            "owner": guild.get("owner", False)
+        }
+        for guild in guilds
+        if tiene_permisos(guild)
+    ]
+
+    # Crear identificador de sesión.
+    session_id = secrets.token_urlsafe(32)
+
+    SESSIONS[session_id] = {
+        "user": {
+            "id": user["id"],
+            "username": user["username"],
+            "global_name": user.get("global_name"),
+            "avatar": user.get("avatar")
+        },
+        "guilds": manageable_guilds
     }
+
+    request.session.clear()
+    request.session["user_session"] = session_id
+
+    # Regresar al dashboard.
+    return RedirectResponse(
+        FRONTEND_URL,
+        status_code=303
+    )
+
+
+# ==========================================
+# INFORMACIÓN DEL USUARIO
+# ==========================================
+
+@app.get("/api/me")
+async def mi_perfil(request: Request):
+
+    session = obtener_sesion(request)
+
+    return {
+        "autenticado": True,
+        "usuario": session["user"]
+    }
+
+
+# ==========================================
+# SERVIDORES DEL USUARIO
+# ==========================================
+
+@app.get("/api/servers")
+async def mis_servidores(request: Request):
+
+    session = obtener_sesion(request)
+
+    return {
+        "servidores": session["guilds"]
+    }
+
+
+# ==========================================
+# CERRAR SESIÓN
+# ==========================================
+
+@app.post("/auth/logout")
+async def cerrar_sesion(request: Request):
+
+    origin = request.headers.get("origin")
+
+    if origin != FRONTEND_ORIGIN:
+        raise HTTPException(
+            status_code=403,
+            detail="Origen no autorizado."
+        )
+
+    session_id = request.session.get("user_session")
+
+    if session_id:
+        SESSIONS.pop(session_id, None)
+
+    request.session.clear()
+
+    return JSONResponse({
+        "mensaje": "Sesión cerrada correctamente."
+    })
