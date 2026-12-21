@@ -7,6 +7,70 @@
   <meta name="description" content="MUGI Dashboard — administra tu servidor de Discord.">
   <title>MUGI Dashboard</title>
   <link rel="stylesheet" href="css/styles.css">
+  <style>
+    .server-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-top: 20px;
+    }
+    .server-item {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 14px;
+      border-radius: 14px;
+      background: rgba(255,255,255,.7);
+      border: 1px solid rgba(180,150,120,.18);
+      min-width: 0;
+    }
+    .server-item img, .server-placeholder {
+      width: 46px;
+      height: 46px;
+      border-radius: 13px;
+      object-fit: cover;
+      flex-shrink: 0;
+    }
+    .server-placeholder {
+      display: grid;
+      place-items: center;
+      background: #fff0cc;
+      font-size: 22px;
+    }
+    .server-info {
+      flex: 1;
+      min-width: 0;
+    }
+    .server-info strong {
+      display: block;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .server-info small {
+      opacity: .7;
+    }
+    .server-item button {
+      flex-shrink: 0;
+    }
+    .account-name {
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .login-area {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .loading-message {
+      padding: 20px;
+      text-align: center;
+      opacity: .75;
+    }
+    .server-panel .empty-state.hidden {
+      display: none;
+    }
+  </style>
 </head>
 <body>
   <div class="app-shell">
@@ -15,6 +79,7 @@
         <span class="brand-mark">♪</span>
         <span><strong>MUGI</strong><small>Dashboard</small></span>
       </a>
+
       <p class="nav-label">MENÚ PRINCIPAL</p>
       <nav class="nav">
         <a class="nav-item active" href="#inicio"><span>⌂</span> Inicio</a>
@@ -27,21 +92,30 @@
         <a class="nav-item" href="#roles"><span>♧</span> Roles</a>
         <a class="nav-item" href="#estadisticas"><span>▥</span> Estadísticas</a>
       </nav>
+
       <div class="sidebar-note">
         <span class="note-icon">♫</span>
         <strong>Un toque de Mugi</strong>
         <p>Tu comunidad, organizada con cariño.</p>
       </div>
-      <div class="sidebar-footer">MUGI Dashboard · Preview 0.1</div>
+
+      <div class="sidebar-footer">MUGI Dashboard · Preview 0.2</div>
     </aside>
 
     <main class="main-content" id="inicio">
       <header class="topbar">
         <button class="menu-toggle" id="menuToggle" aria-label="Abrir menú">☰</button>
         <div class="breadcrumb">MUGI <span>/</span> Inicio</div>
+
         <div class="top-actions">
-          <span class="status-pill"><i></i> Panel de demostración</span>
-          <div class="avatar">M</div>
+          <span class="status-pill" id="connectionStatus">
+            <i></i> Comprobando conexión...
+          </span>
+          <div class="login-area" id="loginArea">
+            <button class="secondary-button" id="loginButton" type="button">
+              Conectar Discord
+            </button>
+          </div>
         </div>
       </header>
 
@@ -50,45 +124,143 @@
           <span class="eyebrow">♪ BIENVENIDO A MUGI</span>
           <h1>¡Qué alegría verte!</h1>
           <p>Administra tus servidores de Discord desde un solo lugar.</p>
-          <a class="primary-button" href="#servidores">Explorar mi panel <span>→</span></a>
+          <a class="primary-button" href="#servidores">
+            Explorar mi panel <span>→</span>
+          </a>
         </div>
+
         <div class="welcome-art" aria-label="Decoración musical">
-          <div class="sun"></div><div class="music-note note-one">♫</div>
+          <div class="sun"></div>
+          <div class="music-note note-one">♫</div>
           <div class="music-note note-two">♪</div>
-          <div class="mugi-card"><span>🎹</span><strong>MUGI</strong><small>¡Hagamos algo genial!</small></div>
+          <div class="mugi-card">
+            <span>🎹</span>
+            <strong>MUGI</strong>
+            <small>¡Hagamos algo genial!</small>
+          </div>
           <div class="sparkle">✦</div>
         </div>
       </section>
 
       <section class="section-heading" id="servidores">
-        <div><span class="eyebrow">TU ESPACIO</span><h2>Resumen</h2></div>
-        <span class="muted">Los datos reales aparecerán al conectar Discord.</span>
+        <div>
+          <span class="eyebrow">TU ESPACIO</span>
+          <h2>Resumen</h2>
+        </div>
+        <span class="muted" id="accountMessage">
+          Conecta Discord para comenzar.
+        </span>
       </section>
 
       <section class="stats-grid">
-        <article class="stat-card"><span class="stat-icon pink">♧</span><div><p>Servidores</p><strong>—</strong><small>Conecta Discord para verlos</small></div></article>
-        <article class="stat-card"><span class="stat-icon yellow">♙</span><div><p>Miembros</p><strong>—</strong><small>Estadísticas del servidor</small></div></article>
-        <article class="stat-card"><span class="stat-icon lavender">▤</span><div><p>Tickets abiertos</p><strong>—</strong><small>Seguimiento de soporte</small></div></article>
-        <article class="stat-card"><span class="stat-icon mint">⬡</span><div><p>Seguridad</p><strong>—</strong><small>Estado de protección</small></div></article>
+        <article class="stat-card">
+          <span class="stat-icon pink">♧</span>
+          <div>
+            <p>Servidores</p>
+            <strong id="serverCount">—</strong>
+            <small>Servidores disponibles</small>
+          </div>
+        </article>
+
+        <article class="stat-card">
+          <span class="stat-icon yellow">♙</span>
+          <div>
+            <p>Miembros</p>
+            <strong>—</strong>
+            <small>Estadísticas del servidor</small>
+          </div>
+        </article>
+
+        <article class="stat-card">
+          <span class="stat-icon lavender">▤</span>
+          <div>
+            <p>Tickets abiertos</p>
+            <strong>—</strong>
+            <small>Seguimiento de soporte</small>
+          </div>
+        </article>
+
+        <article class="stat-card">
+          <span class="stat-icon mint">⬡</span>
+          <div>
+            <p>Seguridad</p>
+            <strong>—</strong>
+            <small>Estado de protección</small>
+          </div>
+        </article>
       </section>
 
       <section class="content-grid">
         <article class="panel-card server-panel">
-          <div class="card-heading"><div><span class="eyebrow">ACCESO RÁPIDO</span><h2>Mis servidores</h2></div><span class="soft-badge">Discord OAuth2 próximamente</span></div>
-          <div class="empty-state"><div class="empty-icon">♧</div><h3>Tus servidores aparecerán aquí</h3><p>Primero conectaremos el inicio de sesión seguro con Discord. Esta vista es solo una demostración; todavía no modifica ningún servidor.</p><button class="secondary-button" type="button" id="demoButton">Ver aviso</button></div>
+          <div class="card-heading">
+            <div>
+              <span class="eyebrow">ACCESO RÁPIDO</span>
+              <h2>Mis servidores</h2>
+            </div>
+            <span class="soft-badge" id="serverBadge">
+              Discord desconectado
+            </span>
+          </div>
+
+          <div class="empty-state" id="emptyServers">
+            <div class="empty-icon">♧</div>
+            <h3>Tus servidores aparecerán aquí</h3>
+            <p>
+              Conecta tu cuenta de Discord para cargar los servidores
+              donde tienes permisos de administración.
+            </p>
+            <button class="secondary-button" id="emptyLoginButton" type="button">
+              Conectar Discord
+            </button>
+          </div>
+
+          <div class="loading-message" id="loadingServers" hidden>
+            Cargando tus servidores... ♫
+          </div>
+
+          <div class="server-list" id="serverList"></div>
         </article>
+
         <article class="panel-card modules-panel">
-          <div class="card-heading"><div><span class="eyebrow">CENTRO DE CONTROL</span><h2>Módulos de MUGI</h2></div></div>
-          <a class="module-row" href="#tickets"><span class="module-icon pink">▤</span><span><strong>Tickets PRO</strong><small>Departamentos y soporte</small></span><b>›</b></a>
-          <a class="module-row" href="#ia"><span class="module-icon lavender">✧</span><span><strong>Inteligencia artificial</strong><small>Asistente configurable</small></span><b>›</b></a>
-          <a class="module-row" href="#seguridad"><span class="module-icon yellow">⬡</span><span><strong>Seguridad</strong><small>Anti-Nuke y AutoMod</small></span><b>›</b></a>
-          <a class="module-row" href="#configurador"><span class="module-icon mint">⚙</span><span><strong>Configurador</strong><small>Plantillas de servidor</small></span><b>›</b></a>
+          <div class="card-heading">
+            <div>
+              <span class="eyebrow">CENTRO DE CONTROL</span>
+              <h2>Módulos de MUGI</h2>
+            </div>
+          </div>
+
+          <a class="module-row" href="#tickets">
+            <span class="module-icon pink">▤</span>
+            <span><strong>Tickets PRO</strong><small>Departamentos y soporte</small></span>
+            <b>›</b>
+          </a>
+
+          <a class="module-row" href="#ia">
+            <span class="module-icon lavender">✧</span>
+            <span><strong>Inteligencia artificial</strong><small>Asistente configurable</small></span>
+            <b>›</b>
+          </a>
+
+          <a class="module-row" href="#seguridad">
+            <span class="module-icon yellow">⬡</span>
+            <span><strong>Seguridad</strong><small>Anti-Nuke y AutoMod</small></span>
+            <b>›</b>
+          </a>
+
+          <a class="module-row" href="#configurador">
+            <span class="module-icon mint">⚙</span>
+            <span><strong>Configurador</strong><small>Plantillas de servidor</small></span>
+            <b>›</b>
+          </a>
         </article>
       </section>
 
-      <footer class="page-footer">Hecho con ♡ para las comunidades de Discord · MUGI</footer>
+      <footer class="page-footer">
+        Hecho con ♡ para las comunidades de Discord · MUGI
+      </footer>
     </main>
   </div>
+
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script src="js/app.js"></script>
 </body>
