@@ -16,13 +16,17 @@ from starlette.responses import RedirectResponse, JSONResponse
 app = FastAPI(
     title="MUGI Dashboard API",
     description="Backend oficial de MUGI Dashboard",
-    version="1.2.0"
+    version="1.3.0"
 )
 
 CLIENT_ID = os.getenv("DISCORD_CLIENT_ID")
 CLIENT_SECRET = os.getenv("DISCORD_CLIENT_SECRET")
 REDIRECT_URI = os.getenv("DISCORD_REDIRECT_URI")
 SESSION_SECRET = os.getenv("SESSION_SECRET")
+
+# API del bot MUGI
+MUGI_API_URL = os.getenv("MUGI_API_URL", "").rstrip("/")
+MUGI_API_KEY = os.getenv("MUGI_API_KEY")
 
 FRONTEND_URL = (
     "https://santiagoleonovandogomez-a11y.github.io/"
@@ -34,7 +38,6 @@ FRONTEND_ORIGIN = (
 )
 
 # Almacenamiento temporal de sesiones.
-# Los datos se mantienen en el servidor, no en el navegador.
 SESSIONS = {}
 
 
@@ -120,8 +123,73 @@ async def estado():
     return {
         "status": "ok",
         "proyecto": "MUGI Dashboard",
-        "version": "1.2.0"
+        "version": "1.3.0"
     }
+
+
+# ==========================================
+# CONEXIÓN CON EL BOT MUGI
+# ==========================================
+
+@app.get("/api/bot/health")
+async def estado_bot(request: Request):
+
+    # Exigir sesión válida de Discord.
+    obtener_sesion(request)
+
+    # Comprobar configuración.
+    if not MUGI_API_URL or not MUGI_API_KEY:
+        raise HTTPException(
+            status_code=503,
+            detail="La conexión con MUGI no está configurada."
+        )
+
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+
+            response = await client.get(
+                f"{MUGI_API_URL}/health",
+                headers={
+                    "X-Mugi-Key": MUGI_API_KEY
+                }
+            )
+
+        if response.status_code == 401:
+            raise HTTPException(
+                status_code=502,
+                detail="La API de MUGI rechazó la autenticación."
+            )
+
+        if response.status_code != 200:
+            raise HTTPException(
+                status_code=502,
+                detail="MUGI respondió con un estado inesperado."
+            )
+
+        try:
+            bot_data = response.json()
+        except ValueError:
+            raise HTTPException(
+                status_code=502,
+                detail="La respuesta de MUGI no es válida."
+            )
+
+        return {
+            "conexion": "correcta",
+            "bot": bot_data
+        }
+
+    except httpx.TimeoutException:
+        raise HTTPException(
+            status_code=504,
+            detail="MUGI tardó demasiado en responder."
+        )
+
+    except httpx.RequestError:
+        raise HTTPException(
+            status_code=502,
+            detail="No se pudo conectar con el servidor de MUGI."
+        )
 
 
 # ==========================================
@@ -246,7 +314,6 @@ async def callback(
     user = user_response.json()
     guilds = guild_response.json()
 
-    # Solo servidores administrables.
     manageable_guilds = [
         {
             "id": guild["id"],
@@ -258,7 +325,6 @@ async def callback(
         if tiene_permisos(guild)
     ]
 
-    # Crear identificador de sesión.
     session_id = secrets.token_urlsafe(32)
 
     SESSIONS[session_id] = {
@@ -274,7 +340,6 @@ async def callback(
     request.session.clear()
     request.session["user_session"] = session_id
 
-    # Regresar al dashboard.
     return RedirectResponse(
         FRONTEND_URL,
         status_code=303
